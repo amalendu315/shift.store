@@ -4,6 +4,7 @@ import { navigate } from "./lib";
 export function Link({
   to,
   children,
+  onClick,
   ...props
 }: {
   to: string;
@@ -15,7 +16,15 @@ export function Link({
       href={to}
       {...props}
       onClick={(e) => {
-        if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        onClick?.(e);
+        if (
+          !e.defaultPrevented &&
+          e.button === 0 &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.shiftKey &&
+          !e.altKey
+        ) {
           e.preventDefault();
           navigate(to);
         }

@@ -41,6 +41,19 @@ export function createCashfreeProvider(
           : "Cashfree is unavailable. Please try again.",
       );
       error.status = 502;
+      error.gatewayStatus = response.status;
+      // Retain only a bounded provider error code; never log response payloads or credentials.
+      error.gatewayCode =
+        typeof data.code === "string" &&
+        /^[a-zA-Z0-9_.-]{1,100}$/.test(data.code)
+          ? data.code
+          : "request_rejected";
+      error.publicMessage =
+        response.status === 401 || response.status === 403
+          ? "Online payment is unavailable because the store’s payment configuration was rejected. Please contact the store or choose COD."
+          : response.status === 400
+            ? "The payment provider rejected the checkout details. Check your email and mobile number, or contact the store."
+            : "The payment provider is temporarily unavailable. Please try again shortly.";
       throw error;
     }
     return data;
@@ -64,6 +77,51 @@ export function createCashfreeProvider(
             : ("PENDING" as const),
       sessionId: data.payment_session_id,
     };
+  }
+  function refundResult(
+    data: any,
+    orderId: string,
+    refundId: string,
+    amount: number,
+  ) {
+    const value = Array.isArray(data)
+      ? data.find((row) => row.refund_id === refundId)
+      : data;
+    if (
+      !value ||
+      value.order_id !== orderId ||
+      value.refund_id !== refundId ||
+      value.refund_currency !== "INR" ||
+      Math.round(Number(value.refund_amount) * 100) !== amount
+    )
+      throw new Error("Refund response does not match order");
+    return {
+      reference: refundId,
+      status:
+        value.refund_status === "SUCCESS"
+          ? ("SUCCESS" as const)
+          : ["CANCELLED", "REJECTED", "FAILED"].includes(value.refund_status)
+            ? ("FAILED" as const)
+            : ("PENDING" as const),
+    };
+  }
+  async function getRefund(orderId: string, refundId: string, amount: number) {
+    try {
+      return refundResult(
+        await call(
+          "/orders/" +
+            encodeURIComponent(orderId) +
+            "/refunds/" +
+            encodeURIComponent(refundId),
+        ),
+        orderId,
+        refundId,
+        amount,
+      );
+    } catch (error: any) {
+      if (error.gatewayStatus === 404) return null;
+      throw error;
+    }
   }
   return {
     id: "cashfree",
@@ -117,6 +175,46 @@ export function createCashfreeProvider(
         sessionId: data.payment_session_id,
         mode: config.mode,
       };
+    },
+    getRefund,
+    async refund(input) {
+      const existing = await getRefund(
+        input.orderId,
+        input.refundId,
+        input.amount,
+      );
+      if (existing) return existing;
+      try {
+        return refundResult(
+          await call(
+            "/orders/" + encodeURIComponent(input.orderId) + "/refunds",
+            "POST",
+            {
+              refund_amount: input.amount / 100,
+              refund_id: input.refundId,
+              refund_note: input.note.slice(0, 100),
+              refund_speed: "STANDARD",
+            },
+            input.refundId,
+          ),
+          input.orderId,
+          input.refundId,
+          input.amount,
+        );
+      } catch (error) {
+        const recovered = await getRefund(
+          input.orderId,
+          input.refundId,
+          input.amount,
+        );
+        if (recovered) return recovered;
+        throw error;
+      }
+    },
+    async terminate(orderId) {
+      await call("/orders/" + encodeURIComponent(orderId), "PATCH", {
+        order_status: "TERMINATED",
+      });
     },
     async getPayment(orderId) {
       return normalized(await call("/orders/" + encodeURIComponent(orderId)));

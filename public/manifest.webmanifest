@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Shift.Store",
+  "short_name": "Shift.Store",
+  "description": "Good finds for your home and every season.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f3ec",
+  "theme_color": "#233731",
+  "lang": "en-IN",
+  "icons": [
+    {"src":"/icons/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},
+    {"src":"/icons/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
+  ],
+  "shortcuts": [
+    {"name":"Shop","url":"/shop"},
+    {"name":"My orders","url":"/orders"}
+  ],
+  "prefer_related_applications": false
+}

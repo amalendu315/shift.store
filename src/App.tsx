@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import Admin from "./admin";
+import { Seo } from "./seo";
+import { lazy, Suspense, useEffect, useState } from "react";
+const Admin = lazy(() => import("./admin"));
 import Storefront from "./storefront";
 export default function App() {
   const [route, setRoute] = useState(location.pathname + location.search);
@@ -8,12 +9,19 @@ export default function App() {
     addEventListener("popstate", listener);
     return () => removeEventListener("popstate", listener);
   }, []);
-  return location.pathname.startsWith("/admin") ? (
-    <Admin path={location.pathname} />
-  ) : (
-    <Storefront
-      key={route.startsWith("/demo") ? "demo" : "live"}
-      route={route}
-    />
+  return (
+    <>
+      <Seo route={route} />
+      {location.pathname.startsWith("/admin") ? (
+        <Suspense fallback={<p className="loading">Loading workspace…</p>}>
+          <Admin path={location.pathname} />
+        </Suspense>
+      ) : (
+        <Storefront
+          key={route.startsWith("/demo") ? "demo" : "live"}
+          route={route}
+        />
+      )}
+    </>
   );
 }

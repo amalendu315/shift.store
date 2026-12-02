@@ -130,3 +130,61 @@ test("failed attempts remain retryable; signed mismatching success is rejected",
   });
   await assert.rejects(p.verifyWebhook(s.body, s.headers));
 });
+
+test("Cashfree refund creates once, reuses its identity and validates the refunded amount", async () => {
+  let created = false;
+  let posts = 0;
+  const refund = {
+    order_id: "order-1",
+    refund_id: "refund-1",
+    refund_amount: 123.45,
+    refund_currency: "INR",
+    refund_status: "PENDING",
+  };
+  const provider = createCashfreeProvider({
+    ...config,
+    fetch: (async (_url, init) => {
+      if (init?.method === "POST") {
+        posts++;
+        assert.equal((init.headers as any)["x-idempotency-key"], "refund-1");
+        assert.equal(JSON.parse(String(init.body)).refund_amount, 123.45);
+        created = true;
+        return Response.json(refund);
+      }
+      return created
+        ? Response.json(refund)
+        : Response.json({ message: "not found" }, { status: 404 });
+    }) as typeof fetch,
+  });
+  const input = {
+    orderId: "order-1",
+    refundId: "refund-1",
+    amount: 12345,
+    note: "Requested cancellation",
+  };
+  assert.equal((await provider.refund!(input)).status, "PENDING");
+  await provider.refund!(input);
+  assert.equal(posts, 1);
+  await assert.rejects(
+    () => provider.getRefund!("order-1", "refund-1", 12344),
+    /does not match/,
+  );
+});
+
+test("Cashfree rejects invalid credentials with a safe diagnostic, never leaking provider payloads", async () => {
+  const provider = createCashfreeProvider({
+    ...config,
+    fetch: (async () =>
+      Response.json(
+        { code: "authentication_failed", message: "sensitive provider detail" },
+        { status: 401 },
+      )) as typeof fetch,
+  });
+  await assert.rejects(provider.createPayment(input), (error: any) => {
+    assert.equal(error.gatewayStatus, 401);
+    assert.equal(error.gatewayCode, "authentication_failed");
+    assert.match(error.publicMessage, /configuration was rejected/);
+    assert.doesNotMatch(error.publicMessage, /sensitive/);
+    return true;
+  });
+});

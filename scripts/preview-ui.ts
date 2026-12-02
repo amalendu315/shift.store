@@ -1,0 +1,20 @@
+// Disposable, isolated UI test fixture. No real customers, orders, emails or payment calls.
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+process.env.NODE_ENV='test';
+process.env.DATA_DIR=mkdtempSync(path.join(tmpdir(),'shift-ui-'));
+process.env.APP_ORIGIN='http://localhost:3002';
+process.env.ADMIN_EMAIL='admin@example.test';
+process.env.ADMIN_DEFAULT_PASSWORD='isolated-admin-preview';
+const {app}=await import('../server.ts');
+const {db,hashPassword}=await import('../backend/db.ts');
+const {default:express}=await import('express');
+db.prepare('INSERT INTO customers VALUES (?,?,?,?,?)').run('preview-customer','buyer@example.test','Preview Shopper',hashPassword('isolated-customer-preview'),new Date().toISOString());
+db.prepare('INSERT INTO products (id,slug,name,description,category,price,stock,image,images,published,featured,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run('preview-product','gallery-preview','Gallery preview','Isolated UI test: illustrative photos to verify gallery controls.','Test',100,10,'/images/vases.jpg',JSON.stringify(['/images/vases.jpg','/images/art.jpg','/images/interior.jpg']),1,1,new Date().toISOString());
+db.prepare('UPDATE products SET description_html=?,stock=9 WHERE id=?').run('<h2>About this item</h2><ul><li><strong>Gallery preview:</strong> three illustrative photos.</li><li>Browse without signing in, then check out securely.</li></ul><h3>Care instructions</h3><p>Wipe gently with a dry cloth.</p>','preview-product');
+db.prepare('INSERT INTO orders (id,number,customer_id,customer,email,phone,address,city,state,pincode,items,total,payment_method,payment_status,status,created_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('preview-order','SS-PREVIEW','preview-customer','Preview Shopper','buyer@example.test','9999999999','123 Test Street','Test City','Test State','700001',JSON.stringify([{productId:'preview-product',name:'Gallery preview',price:100,quantity:1}]),100,'COD','PENDING','CONFIRMED',new Date().toISOString(),'preview-order-idempotency');
+app.use(express.static(path.resolve('public')));
+app.use(express.static(path.resolve('dist')));
+app.get('*',(_req,res)=>res.sendFile(path.resolve('dist/index.html')));
+app.listen(3002,'127.0.0.1',()=>console.log('Isolated UI preview: http://localhost:3002'));

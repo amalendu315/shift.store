@@ -29,6 +29,21 @@ export interface PaymentProvider {
     rawBody: Buffer,
     headers: Record<string, unknown>,
   ): Promise<PaymentEvent | null>;
+  refund?(input: {
+    orderId: string;
+    amount: number;
+    refundId: string;
+    note: string;
+  }): Promise<{ reference: string; status: "SUCCESS" | "PENDING" | "FAILED" }>;
+  getRefund?(
+    orderId: string,
+    refundId: string,
+    amount: number,
+  ): Promise<{
+    reference: string;
+    status: "SUCCESS" | "PENDING" | "FAILED";
+  } | null>;
+  terminate?(orderId: string): Promise<void>;
   getPayment?(orderId: string): Promise<{
     reference: string;
     amount: number;

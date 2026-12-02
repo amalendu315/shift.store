@@ -3,24 +3,46 @@ export interface Product {
   name: string;
   slug: string;
   description: string;
+  description_html?: string;
+  seo_title?: string;
+  seo_description?: string;
+  is_sample?: boolean;
   category: string;
   price: number;
   compare_price: number;
   stock: number;
   image: string;
+  images?: string[];
   published: boolean;
   featured: boolean;
+  related_product_ids?: string[];
 }
 export interface Settings {
   name: string;
+  siteUrl?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  seoIndexingEnabled?: boolean;
+  businessAddress?: string;
+  aboutText?: string;
+  privacyPolicy?: string;
+  termsPolicy?: string;
+  cancellationPolicy?: string;
+  faqText?: string;
+  grievanceContact?: string;
+  deliveryEstimate?: string;
   tagline: string;
   description: string;
   email: string;
   phone: string;
   shippingFee: number;
   freeShippingThreshold: number;
+  deliveryMinDays?: number;
+  deliveryMaxDays?: number;
   codEnabled: boolean;
   paymentProvider: string;
+  orderEmail?: string;
+  orderEmailsEnabled?: boolean;
   shippingPolicy: string;
   returnPolicy: string;
 }
@@ -40,6 +62,9 @@ export interface Order {
   payment_status: string;
   status: string;
   tracking: string;
+  refund_status?: string;
+  cancellation_requested_at?: string;
+  cancellation_reason?: string;
   created_at: string;
 }
 export interface StoreData {
@@ -50,6 +75,14 @@ export interface StoreData {
     label: string;
     mode?: "sandbox" | "production";
   }[];
+}
+export interface DeliveryPinResult {
+  status: "valid";
+  pin: string;
+  district: string;
+  state: string;
+  minDays: number;
+  maxDays: number;
 }
 export const money = (paise: number) =>
   new Intl.NumberFormat("en-IN", {

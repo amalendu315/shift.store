@@ -1,4 +1,15 @@
-import { useEffect, useState, type FormEvent, type ChangeEvent } from "react";
+import { ProductGallery, ProductPresentation } from "./product-presentation";
+import { relatedProducts } from "./product-recommendations";
+import { productPalette } from "./product-palette";
+import { informationPages, informationPage } from "../shared/information-pages";
+import { DescriptionSectionsEditor } from "./description-sections";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ChangeEvent,
+} from "react";
 import {
   LayoutDashboard,
   Package,
@@ -33,6 +44,7 @@ interface AdminData {
   products: Product[];
   orders: Order[];
   settings: Settings;
+  mail: { configured: boolean; pending: number; failed: number; sent: number };
   providers: { id: string; label: string }[];
   messages: {
     id: string;
@@ -64,14 +76,22 @@ export default function Admin({ path }: { path: string }) {
     [data, setData] = useState<AdminData | null>(null),
     [error, setError] = useState(""),
     [toast, setToast] = useState(""),
-    [edit, setEdit] = useState<Product | "new" | null>(null),
     [selected, setSelected] = useState<Order | null>(null),
     [deleting, setDeleting] = useState<Product | null>(null),
     [search, setSearch] = useState(""),
     [filter, setFilter] = useState("all"),
     [menu, setMenu] = useState(false),
     [busy, setBusy] = useState(false);
-  const active = sections.find((s) => s.path === path) || sections[0];
+  const active =
+    sections.find((s) => s.path === path) ||
+    sections.find((s) => s.id === "products")!;
+  const productRoute = path.match(/^\/admin\/products\/([^/]+)(?:\/(edit))?$/);
+  const productId = productRoute?.[1] === "new" ? null : productRoute?.[1];
+  const routedProduct = productId
+    ? data?.products.find((p) => p.id === productId)
+    : null;
+  const editingProduct =
+    productRoute?.[1] === "new" || productRoute?.[2] === "edit";
   const load = async () => {
     try {
       setData(await api<AdminData>("/admin/data"));
@@ -230,31 +250,118 @@ export default function Admin({ path }: { path: string }) {
           <ErrorBox error={error} />
           <div className="admin-title">
             <div>
-              <div className="eyebrow">YOUR STORE, AT A GLANCE</div>
+              <div className="eyebrow">
+                {productRoute ? "YOUR COLLECTION" : "YOUR STORE, AT A GLANCE"}
+              </div>
               <h1>
-                {active.id === "overview"
-                  ? "A fresh perspective."
-                  : active.label + "."}
+                {productRoute
+                  ? editingProduct
+                    ? productRoute[1] === "new"
+                      ? "Add a product."
+                      : "Edit product."
+                    : routedProduct?.name || "Product not found."
+                  : active.id === "overview"
+                    ? "A fresh perspective."
+                    : active.label + "."}
               </h1>
               <p>
-                {active.id === "overview"
-                  ? "A little clarity for your everyday operations."
-                  : active.id === "products"
-                    ? "Good objects start here. Build and manage your collection."
-                    : active.id === "orders"
-                      ? "Every order, from first click to doorstep."
-                      : active.id === "messages"
-                        ? "A direct line to the people behind your orders."
-                        : "The details that make this store yours."}
+                {productRoute
+                  ? editingProduct
+                    ? "Edit each detail where customers will see it."
+                    : "Review this product as customers will see it."
+                  : active.id === "overview"
+                    ? "A little clarity for your everyday operations."
+                    : active.id === "products"
+                      ? "Good objects start here. Build and manage your collection."
+                      : active.id === "orders"
+                        ? "Every order, from first click to doorstep."
+                        : active.id === "messages"
+                          ? "A direct line to the people behind your orders."
+                          : "The details that make this store yours."}
               </p>
             </div>
-            {["overview", "products"].includes(active.id) && (
-              <button className="btn" onClick={() => setEdit("new")}>
+            {!productRoute && ["overview", "products"].includes(active.id) && (
+              <button
+                className="btn"
+                onClick={() => navigate("/admin/products/new")}
+              >
                 <Plus size={17} /> Add product
               </button>
             )}
           </div>
-          {active.id === "overview" && (
+          {productRoute ? (
+            editingProduct ? (
+              productRoute[1] === "new" || routedProduct ? (
+                <ProductEditor
+                  key={path}
+                  product={routedProduct || null}
+                  products={data.products}
+                  settings={data.settings}
+                  onClose={() => navigate("/admin/products")}
+                  onSave={async (id) => {
+                    await saved(
+                      "Product saved. Your collection is up to date.",
+                    );
+                    navigate("/admin/products/" + id);
+                  }}
+                />
+              ) : (
+                <Empty
+                  title="Product not found"
+                  description="This product may have been deleted."
+                />
+              )
+            ) : routedProduct ? (
+              <div className="admin-product-details">
+                <div className="admin-product-bar">
+                  <div>
+                    <span className="badge">
+                      {routedProduct.published ? "Published" : "Draft"}
+                    </span>{" "}
+                    <span className="badge">
+                      {routedProduct.featured ? "Featured" : "Standard"}
+                    </span>{" "}
+                    <span className="badge">
+                      {routedProduct.is_sample ? "Sample only" : "For sale"}
+                    </span>
+                    <p>
+                      {routedProduct.stock} in stock · SEO{" "}
+                      {routedProduct.seo_title && routedProduct.seo_description
+                        ? "complete"
+                        : "uses defaults"}
+                    </p>
+                  </div>
+                  <div>
+                    <button
+                      className="btn secondary"
+                      onClick={() => navigate(path + "/edit")}
+                    >
+                      <Pencil size={16} /> Edit product
+                    </button>
+                    <button
+                      className="btn danger"
+                      onClick={() => setDeleting(routedProduct)}
+                    >
+                      <Trash2 size={16} /> Delete
+                    </button>
+                  </div>
+                </div>
+                <ProductPresentation
+                  key={routedProduct.id}
+                  product={routedProduct}
+                  settings={data.settings}
+                  mode="details"
+                  related={relatedProducts(routedProduct, data.products)}
+                />
+              </div>
+            ) : (
+              <Empty
+                title="Product not found"
+                description="This product may have been deleted."
+              />
+            )
+          ) : null}
+          {!productRoute && active.id === "overview" && (
             <>
               <div className="stats-grid">
                 <Stat
@@ -296,7 +403,7 @@ export default function Admin({ path }: { path: string }) {
                     </p>
                     <button
                       className="text-button"
-                      onClick={() => setEdit("new")}
+                      onClick={() => navigate("/admin/products/new")}
                     >
                       Create your first product <ArrowRight size={17} />
                     </button>
@@ -394,7 +501,7 @@ export default function Admin({ path }: { path: string }) {
               </div>
             </>
           )}
-          {active.id === "products" && (
+          {!productRoute && active.id === "products" && (
             <section className="panel">
               <div className="table-toolbar">
                 <div className="filter-tabs">
@@ -440,7 +547,9 @@ export default function Admin({ path }: { path: string }) {
                           <td>
                             <button
                               className="table-product"
-                              onClick={() => setEdit(p)}
+                              onClick={() =>
+                                navigate("/admin/products/" + p.id)
+                              }
                             >
                               <span className="product-thumb">
                                 {p.image ? (
@@ -476,7 +585,9 @@ export default function Admin({ path }: { path: string }) {
                               <button
                                 className="icon-btn"
                                 aria-label={`Edit ${p.name}`}
-                                onClick={() => setEdit(p)}
+                                onClick={() =>
+                                  navigate("/admin/products/" + p.id + "/edit")
+                                }
                               >
                                 <Pencil size={15} />
                               </button>
@@ -508,7 +619,10 @@ export default function Admin({ path }: { path: string }) {
                   }
                   action={
                     !data.products.length && (
-                      <button className="btn" onClick={() => setEdit("new")}>
+                      <button
+                        className="btn"
+                        onClick={() => navigate("/admin/products/new")}
+                      >
                         <Plus size={16} /> Add your first product
                       </button>
                     )
@@ -600,16 +714,6 @@ export default function Admin({ path }: { path: string }) {
           </button>
         </div>
       )}
-      {edit && (
-        <ProductEditor
-          product={edit === "new" ? null : edit}
-          onClose={() => setEdit(null)}
-          onSave={async () => {
-            setEdit(null);
-            await saved("Product saved. Your collection is up to date.");
-          }}
-        />
-      )}
       {selected && (
         <OrderEditor
           order={selected}
@@ -649,6 +753,7 @@ export default function Admin({ path }: { path: string }) {
                     );
                     setDeleting(null);
                     await saved("Product deleted.");
+                    if (productRoute) navigate("/admin/products");
                   } catch (e: any) {
                     setError(e.message);
                     setDeleting(null);
@@ -772,44 +877,120 @@ function Login({ onLogin }: { onLogin: () => void }) {
 }
 function ProductEditor({
   product,
+  products,
   onClose,
   onSave,
+  settings,
 }: {
   product: Product | null;
+  products: Product[];
+  settings: Settings;
   onClose: () => void;
-  onSave: () => void;
+  onSave: (id: string) => void;
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [name, setName] = useState(product?.name || ""),
+    [descriptionHtml, setDescriptionHtml] = useState<string | undefined>(
+      product?.description_html || undefined,
+    ),
     [slug, setSlug] = useState(product?.slug || ""),
-    [image, setImage] = useState(product?.image || ""),
+    [images, setImages] = useState<string[]>(
+      product?.images?.length
+        ? product.images
+        : product?.image
+          ? [product.image]
+          : [],
+    ),
+    [imageUrl, setImageUrl] = useState(""),
+    [category, setCategory] = useState(product?.category || ""),
+    [price, setPrice] = useState(product ? String(product.price / 100) : ""),
+    [comparePrice, setComparePrice] = useState(
+      product?.compare_price ? String(product.compare_price / 100) : "",
+    ),
+    [stock, setStock] = useState(String(product?.stock ?? 0)),
+    [sample, setSample] = useState(!!product?.is_sample),
+    [relatedIds, setRelatedIds] = useState<string[]>(
+      (product?.related_product_ids || []).filter((id) =>
+        products.some((candidate) => candidate.id === id),
+      ),
+    ),
+    [relatedSearch, setRelatedSearch] = useState(""),
+    [dirty, setDirty] = useState(false),
     [uploading, setUploading] = useState(false);
+  const savedRef = useRef(false);
+  useEffect(() => {
+    const editorPath = window.location.pathname;
+    const guard = (event: PopStateEvent) => {
+      if (window.location.pathname === editorPath || !dirty || savedRef.current)
+        return;
+      if (!window.confirm("Discard unsaved product changes?")) {
+        window.history.pushState({}, "", editorPath);
+        event.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("popstate", guard, true);
+    return () => window.removeEventListener("popstate", guard, true);
+  }, [dirty]);
+  useEffect(() => {
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (dirty) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [dirty]);
+  const leave = () => {
+    if (!dirty || window.confirm("Discard unsaved product changes?")) {
+      savedRef.current = true;
+      onClose();
+    }
+  };
   async function upload(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const input = e.target;
+    setDirty(true);
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
     setError("");
-    if (file.size > 5 * 1024 * 1024) {
-      setError("Images must be smaller than 5 MB.");
+    if (images.length + files.length > 10) {
+      setError("Choose up to 10 images.");
+      return;
+    }
+    if (
+      files.some(
+        (file) =>
+          !["image/png", "image/jpeg", "image/webp"].includes(file.type),
+      )
+    ) {
+      setError("Upload PNG, JPEG or WebP images only.");
+      return;
+    }
+    if (files.some((file) => file.size > 5 * 1024 * 1024)) {
+      setError("Each image must be smaller than 5 MB.");
       return;
     }
     setUploading(true);
     try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(",")[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      const result = await api(
-        "/admin/uploads",
-        write("POST", { data: base64 }),
-      );
-      setImage(result.url);
+      for (const file of files) {
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",")[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const result = await api(
+          "/admin/uploads",
+          write("POST", { data: base64 }),
+        );
+        setImages((current) => [...current, result.url]);
+      }
     } catch (error: any) {
-      setError(error.message || "Image upload failed.");
+      setError(
+        error.message ||
+          "Image upload failed. Successfully uploaded photos are retained.",
+      );
     } finally {
       setUploading(false);
+      input.value = "";
     }
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -821,19 +1002,28 @@ function ProductEditor({
       ...Object.fromEntries(form),
       name,
       slug,
-      image,
+      description: product?.description || "",
+      ...(descriptionHtml !== undefined
+        ? { description_html: descriptionHtml }
+        : {}),
+      images,
+      image: images[0] || "",
       price: Math.round(Number(form.get("price")) * 100),
       compare_price: Math.round(Number(form.get("compare_price")) * 100),
       stock: Number(form.get("stock")),
       published: form.get("published") === "on",
       featured: form.get("featured") === "on",
+      is_sample: form.get("is_sample") === "on",
+      related_product_ids: relatedIds,
     };
     try {
-      await api(
+      const result = await api<{ id?: string }>(
         "/admin/products" + (product ? "/" + product.id : ""),
         write(product ? "PATCH" : "POST", body),
       );
-      onSave();
+      savedRef.current = true;
+      setDirty(false);
+      onSave(product?.id || result.id!);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -841,170 +1031,382 @@ function ProductEditor({
     }
   }
   return (
-    <Modal
-      title={product ? "Edit your object" : "Add a good thing"}
-      onClose={() => !busy && onClose()}
-      wide
+    <form
+      onSubmit={submit}
+      onChange={() => setDirty(true)}
+      className="m-pdp product-presentation admin-inline-editor form"
+      style={productPalette(category)}
     >
-      <form onSubmit={submit} className="modal-body form">
+      <div className="admin-inline-top">
+        <span className="eyebrow">
+          {product ? "EDIT PRODUCT" : "ADD PRODUCT"}
+        </span>
         <ErrorBox error={error} />
-        <div className="editor-columns">
-          <div>
-            <label>
-              Product name
-              <input
-                required
-                maxLength={140}
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (!product)
-                    setSlug(
-                      e.target.value
-                        .toLowerCase()
-                        .replace(/[^a-z0-9]+/g, "-")
-                        .replace(/^-|-$/g, ""),
-                    );
-                }}
-                placeholder="e.g. The everyday ceramic vase"
-              />
-            </label>
-            <label>
-              URL slug
-              <input
-                required
-                value={slug}
-                onChange={(e) => setSlug(e.target.value)}
-                pattern="[a-z0-9]+(-[a-z0-9]+)*"
-              />
-              <small className="muted">
-                /products/{slug || "your-product"}
-              </small>
-            </label>
-            <label>
-              Description
-              <textarea
-                name="description"
-                rows={5}
-                maxLength={5000}
-                defaultValue={product?.description}
-                placeholder="Tell the story. Materials, dimensions, and what makes it special."
-              />
-            </label>
-            <label>
-              Category
-              <input
-                name="category"
-                defaultValue={product?.category}
-                maxLength={80}
-                placeholder="e.g. Home objects"
-              />
-            </label>
+      </div>
+      <ProductGallery name={name} images={images}>
+        <div className="admin-gallery-controls">
+          <h3>Product photos ({images.length}/10)</h3>
+          <p className="muted">
+            The first photo is the cover shown in product listings.
+          </p>
+          <div className="admin-photo-grid">
+            {images.map((url, index) => (
+              <div key={url + index} className="admin-photo">
+                <img src={url} alt={`Product photo ${index + 1}`} />
+                <span>
+                  {index === 0 ? "Cover photo" : `Photo ${index + 1}`}
+                </span>
+                <div>
+                  <button
+                    type="button"
+                    disabled={uploading || index === 0}
+                    onClick={() => {
+                      setDirty(true);
+                      setImages((current) => {
+                        const next = [...current];
+                        [next[index - 1], next[index]] = [
+                          next[index],
+                          next[index - 1],
+                        ];
+                        return next;
+                      });
+                    }}
+                    aria-label={`Move photo ${index + 1} earlier`}
+                  >
+                    ←
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploading || index === images.length - 1}
+                    onClick={() => {
+                      setDirty(true);
+                      setImages((current) => {
+                        const next = [...current];
+                        [next[index], next[index + 1]] = [
+                          next[index + 1],
+                          next[index],
+                        ];
+                        return next;
+                      });
+                    }}
+                    aria-label={`Move photo ${index + 1} later`}
+                  >
+                    →
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => {
+                      setDirty(true);
+                      setImages((current) =>
+                        current.filter((_, i) => i !== index),
+                      );
+                    }}
+                    aria-label={`Remove photo ${index + 1}`}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
-          <div>
-            <div className="image-preview">
-              {image &&
-              (image.startsWith("https://") ||
-                image.startsWith("/uploads/")) ? (
-                <img src={image} alt="Product preview" />
-              ) : (
-                <>
-                  <Package size={40} strokeWidth={1} />
-                  <span>A picture of something good.</span>
-                </>
-              )}
-            </div>
+          <label>
+            Upload product photos
+            <input
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp"
+              onChange={upload}
+              disabled={uploading || images.length >= 10}
+            />
+            <small className="muted">
+              {uploading
+                ? "Uploading…"
+                : "PNG, JPEG or WebP. Up to 5 MB each; 10 photos total."}
+            </small>
+          </label>
+          <label>
+            Or add an image URL
+            <input
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+              placeholder="https://…"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={uploading || images.length >= 10 || !imageUrl.trim()}
+            onClick={() => {
+              const url = imageUrl.trim();
+              if (!/^https:\/\//.test(url)) {
+                setError("Use a public HTTPS image URL.");
+                return;
+              }
+              setImages((current) => [...new Set([...current, url])]);
+              setDirty(true);
+              setImageUrl("");
+            }}
+          >
+            Add photo URL
+          </button>
+        </div>
+      </ProductGallery>
+      <div className="m-pdp-info admin-inline-info">
+        <label>
+          Product name
+          <input
+            className="inline-title-input"
+            required
+            maxLength={140}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (!product)
+                setSlug(
+                  e.target.value
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, "-")
+                    .replace(/^-|-$/g, ""),
+                );
+            }}
+            placeholder="e.g. The everyday ceramic vase"
+          />
+        </label>
+        <label>
+          URL slug
+          <input
+            required
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+          />
+          <small className="muted">/products/{slug || "your-product"}</small>
+        </label>
+        <label>
+          Category
+          <input
+            name="category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            maxLength={80}
+            placeholder="e.g. Home objects"
+          />
+        </label>
+
+        <div className="admin-inline-price">
+          <h2>Price and availability</h2>
+          <div className="form-grid">
             <label>
-              Upload product image
+              Price (₹)
               <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={upload}
-                disabled={uploading}
-              />
-              <small className="muted">
-                {uploading ? "Uploading…" : "PNG, JPEG or WebP. Up to 5 MB."}
-              </small>
-            </label>
-            <label>
-              Or image URL
-              <input
-                type="text"
-                value={image}
-                onChange={(e) => setImage(e.target.value)}
-                placeholder="https://…"
-              />
-              <small className="muted">
-                Use an uploaded image or a public HTTPS image URL.
-              </small>
-            </label>
-            <div className="form-grid">
-              <label>
-                Price (₹)
-                <input
-                  name="price"
-                  type="number"
-                  required
-                  min="0.01"
-                  max="1000000"
-                  step="0.01"
-                  defaultValue={product ? product.price / 100 : ""}
-                />
-              </label>
-              <label>
-                Compare-at price (₹)
-                <input
-                  name="compare_price"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  defaultValue={
-                    product?.compare_price ? product.compare_price / 100 : ""
-                  }
-                  placeholder="Optional"
-                />
-              </label>
-            </div>
-            <label>
-              Available stock
-              <input
-                name="stock"
+                name="price"
                 type="number"
                 required
-                min="0"
+                min="0.01"
                 max="1000000"
-                step="1"
-                defaultValue={product?.stock ?? 0}
+                step="0.01"
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+              />
+            </label>
+            <label>
+              Compare-at price (₹)
+              <input
+                name="compare_price"
+                type="number"
+                min="0"
+                step="0.01"
+                value={comparePrice}
+                onChange={(e) => setComparePrice(e.target.value)}
+                placeholder="Optional"
               />
             </label>
           </div>
-        </div>
-        <div className="editor-flags">
-          <label className="checkbox">
+          <label>
+            Available stock
             <input
-              name="published"
-              type="checkbox"
-              defaultChecked={product?.published}
+              name="stock"
+              type="number"
+              required
+              min="0"
+              max="1000000"
+              step="1"
+              value={stock}
+              onChange={(e) => setStock(e.target.value)}
             />
-            <span>
-              <strong>Publish to storefront</strong>
-              <small>Leave unchecked to keep this as a draft.</small>
-            </span>
-          </label>
-          <label className="checkbox">
-            <input
-              name="featured"
-              type="checkbox"
-              defaultChecked={product?.featured}
-            />
-            <span>
-              <strong>Feature this product</strong>
-              <small>Show it first in the collection.</small>
-            </span>
           </label>
         </div>
+        <p className="m-stock">
+          {sample
+            ? "Sample preview — not for sale"
+            : Number(stock) > 0
+              ? "In stock"
+              : "Currently out of stock"}
+        </p>
+        <div className="m-pdp-actions">
+          <button type="button" className="m-outline" disabled>
+            Add to cart
+          </button>
+          <button type="button" className="m-primary" disabled>
+            Buy now
+          </button>
+        </div>
+        <small>Purchase actions are disabled while editing.</small>
+        <div className="m-delivery-box">
+          <strong>Delivery details</strong>
+          <p>Customers can set a delivery PIN on the storefront.</p>
+        </div>
+      </div>
+      <div className="product-presentation-sections admin-inline-sections">
+        <section>
+          <h2>Product description</h2>
+
+          <div>
+            <label>Description</label>
+            <DescriptionSectionsEditor
+              initialHtml={product?.description_html}
+              plain={product?.description}
+              onChange={(html) => {
+                setDescriptionHtml(html);
+                setDirty(true);
+              }}
+            />
+          </div>
+          <fieldset className="form">
+            <legend>Search appearance</legend>
+            <label>
+              SEO title
+              <input
+                name="seo_title"
+                maxLength={70}
+                defaultValue={product?.seo_title}
+                placeholder="Product name | Shift.Store"
+              />
+            </label>
+            <label>
+              SEO description
+              <textarea
+                name="seo_description"
+                maxLength={180}
+                rows={3}
+                defaultValue={product?.seo_description}
+                placeholder="Describe the item and its useful features in 1–2 sentences."
+              />
+            </label>
+            <small>
+              Leave blank to use the product name and description. Keep claims
+              accurate; no keyword stuffing.
+            </small>
+            <label className="checkbox">
+              <input
+                name="is_sample"
+                type="checkbox"
+                checked={sample}
+                onChange={(e) => setSample(e.target.checked)}
+              />
+              Sample only — disable purchasing and search indexing
+            </label>
+          </fieldset>
+        </section>
+        <aside className="admin-inline-options">
+          <h2>Publication</h2>
+          <div className="editor-flags">
+            <label className="checkbox">
+              <input
+                name="published"
+                type="checkbox"
+                defaultChecked={product?.published}
+              />
+              <span>
+                <strong>Publish to storefront</strong>
+                <small>Leave unchecked to keep this as a draft.</small>
+              </span>
+            </label>
+            <label className="checkbox">
+              <input
+                name="featured"
+                type="checkbox"
+                defaultChecked={product?.featured}
+              />
+              <span>
+                <strong>Feature this product</strong>
+                <small>Show it first in the collection.</small>
+              </span>
+            </label>
+          </div>
+        </aside>
+      </div>
+      <section className="admin-related-editor" aria-labelledby="admin-related-title">
+        <div className="pdp-section-heading">
+          <div>
+            <span className="pdp-eyebrow">COMPLETE THE COLLECTION</span>
+            <h2 id="admin-related-title">Related products</h2>
+          </div>
+          <span className="admin-related-count">{relatedIds.length}/4 selected</span>
+        </div>
+        <p>
+          Choose up to four products in the order you want customers to see them.
+          If you leave this empty, the store suggests products automatically.
+          Drafts appear only after you publish them.
+        </p>
+        <label className="admin-related-search">
+          Search your products
+          <input
+            type="search"
+            value={relatedSearch}
+            onChange={(event) => setRelatedSearch(event.target.value)}
+            placeholder="Search by name or category"
+          />
+        </label>
+        <div className="admin-related-grid">
+          {products
+            .filter((candidate) => candidate.id !== product?.id)
+            .filter((candidate) =>
+              `${candidate.name} ${candidate.category}`
+                .toLowerCase()
+                .includes(relatedSearch.trim().toLowerCase()),
+            )
+            .map((candidate) => {
+              const position = relatedIds.indexOf(candidate.id);
+              const selected = position >= 0;
+              return (
+                <button
+                  type="button"
+                  key={candidate.id}
+                  className="admin-related-option"
+                  aria-pressed={selected}
+                  disabled={!selected && relatedIds.length >= 4}
+                  onClick={() => {
+                    setDirty(true);
+                    setRelatedIds((current) =>
+                      current.includes(candidate.id)
+                        ? current.filter((id) => id !== candidate.id)
+                        : [...current, candidate.id],
+                    );
+                  }}
+                >
+                  {candidate.image ? (
+                    <img src={candidate.image} alt="" />
+                  ) : (
+                    <span className="admin-related-placeholder"><Package size={24} /></span>
+                  )}
+                  <span className="admin-related-option-copy">
+                    <strong>{candidate.name}</strong>
+                    <small>{candidate.category || "Uncategorized"} · {money(candidate.price)}{!candidate.published ? " · Draft" : ""}</small>
+                  </span>
+                  <span className="admin-related-select">{selected ? position + 1 : "+"}</span>
+                </button>
+              );
+            })}
+        </div>
+        {products.filter((candidate) => candidate.id !== product?.id).length === 0 && (
+          <p className="admin-related-empty">Add another product to start choosing related items.</p>
+        )}
+      </section>
+      <div className="admin-inline-actions">
+        {" "}
         <div className="modal-actions">
-          <button type="button" className="btn secondary" onClick={onClose}>
+          <button type="button" className="btn secondary" onClick={leave}>
             Cancel
           </button>
           <button className="btn" disabled={busy || uploading}>
@@ -1012,8 +1414,8 @@ function ProductEditor({
             <Check size={16} />
           </button>
         </div>
-      </form>
-    </Modal>
+      </div>
+    </form>
   );
 }
 function OrderTable({
@@ -1063,6 +1465,15 @@ function OrderTable({
               <td>
                 <span>{o.payment_method}</span>
                 <small>{o.payment_status.toLowerCase()}</small>
+                {!!o.cancellation_requested_at && (
+                  <span className="badge amber">Cancellation requested</span>
+                )}
+                {o.refund_status === "PENDING" && (
+                  <span className="badge amber">Refund processing</span>
+                )}
+                {o.refund_status === "FAILED" && (
+                  <span className="badge amber">Refund needs attention</span>
+                )}
               </td>
               <td>{money(o.total)}</td>
               <td>
@@ -1093,8 +1504,8 @@ function OrderEditor({
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const transitions: Record<string, string[]> = {
-    NEW: ["CONFIRMED", "CANCELLED"],
-    CONFIRMED: ["SHIPPED", "CANCELLED"],
+    NEW: ["CONFIRMED"],
+    CONFIRMED: ["SHIPPED"],
     SHIPPED: ["DELIVERED"],
     DELIVERED: [],
     CANCELLED: [],
@@ -1119,6 +1530,10 @@ function OrderEditor({
     <Modal title={o.number} onClose={() => !busy && onClose()}>
       <form onSubmit={submit} className="modal-body form">
         <ErrorBox error={error} />
+        {(["NEW", "CONFIRMED"].includes(o.status) ||
+          ["PENDING", "FAILED"].includes(o.refund_status || "")) && (
+          <CancellationReview order={o} saved={onSave} />
+        )}
         <div className="order-customer">
           <div>
             <div className="eyebrow">DELIVER TO</div>
@@ -1204,10 +1619,14 @@ function StoreSettings({
         write("PATCH", {
           ...Object.fromEntries(form),
           codEnabled: form.get("codEnabled") === "on",
+          orderEmailsEnabled: form.get("orderEmailsEnabled") === "on",
+          seoIndexingEnabled: form.get("seoIndexingEnabled") === "on",
           shippingFee: Math.round(Number(form.get("shippingFee")) * 100),
           freeShippingThreshold: Math.round(
             Number(form.get("freeShippingThreshold")) * 100,
           ),
+          deliveryMinDays: Number(form.get("deliveryMinDays")),
+          deliveryMaxDays: Number(form.get("deliveryMaxDays")),
         }),
       );
       await saved("Store settings saved.");
@@ -1307,13 +1726,43 @@ function StoreSettings({
               </small>
             </label>
           </div>
+          <div className="form-grid">
+            <label>
+              Earliest estimated delivery (calendar days)
+              <input
+                name="deliveryMinDays"
+                type="number"
+                required
+                min="1"
+                max="60"
+                step="1"
+                defaultValue={s.deliveryMinDays ?? 3}
+              />
+            </label>
+            <label>
+              Latest estimated delivery (calendar days)
+              <input
+                name="deliveryMaxDays"
+                type="number"
+                required
+                min="1"
+                max="60"
+                step="1"
+                defaultValue={s.deliveryMaxDays ?? 7}
+              />
+            </label>
+          </div>
+          <p className="muted">
+            Shown after a customer verifies a PIN. This is an estimate, not a
+            courier serviceability guarantee.
+          </p>
           <label>
             Shipping policy
             <textarea
               name="shippingPolicy"
               rows={3}
               maxLength={5000}
-              defaultValue={s.shippingPolicy}
+              defaultValue={informationPage("/shipping-policy", s)?.text}
             />
           </label>
           <label>
@@ -1322,7 +1771,7 @@ function StoreSettings({
               name="returnPolicy"
               rows={3}
               maxLength={5000}
-              defaultValue={s.returnPolicy}
+              defaultValue={informationPage("/return-policy", s)?.text}
             />
           </label>
         </section>
@@ -1363,6 +1812,192 @@ function StoreSettings({
               : "No online gateway connected yet. Customers will only see the payment methods you enable."}
           </div>
         </section>
+        <section className="panel settings-panel">
+          <h2>Business identity & customer information</h2>
+          <p>
+            Publish verified facts so customers can identify and contact your
+            business.
+          </p>
+          <label>
+            Public business address
+            <textarea
+              name="businessAddress"
+              defaultValue={s.businessAddress}
+              rows={3}
+              maxLength={500}
+            />
+          </label>
+          <label>
+            About your business
+            <textarea
+              name="aboutText"
+              defaultValue={s.aboutText}
+              rows={5}
+              maxLength={5000}
+            />
+          </label>
+          <label>
+            Delivery estimate
+            <input
+              name="deliveryEstimate"
+              defaultValue={s.deliveryEstimate}
+              maxLength={200}
+              placeholder="Enter your actual dispatch/delivery timeframe"
+            />
+          </label>
+          <label>
+            Grievance contact details
+            <textarea
+              name="grievanceContact"
+              defaultValue={s.grievanceContact}
+              rows={3}
+              maxLength={1000}
+              placeholder="Designated contact name, email and contact details"
+            />
+          </label>
+        </section>
+        <section className="panel settings-panel">
+          <h2>Policy pages & frequently asked questions</h2>
+          <p>
+            Review these drafts against your actual operations before launch.
+            Add return eligibility/window, shipping coverage/timeframes, return
+            costs, refund timing and privacy retention details. Do not publish
+            promises your business cannot meet. Use ## Heading and blank lines
+            to create sections.
+          </p>
+          {Object.entries(informationPages)
+            .filter(
+              ([, info]) =>
+                !["returnPolicy", "shippingPolicy"].includes(info.field),
+            )
+            .map(([path, info]) => (
+              <label key={path}>
+                {info.title}
+                <textarea
+                  name={info.field}
+                  defaultValue={s[info.field] || info.fallback}
+                  rows={10}
+                  maxLength={10000}
+                />
+                <a href={path} target="_blank" rel="noreferrer">
+                  Preview page ↗
+                </a>
+              </label>
+            ))}
+          <p>
+            Shipping and return policy text is edited in the shipping section
+            above. All policy pages are linked in the storefront footer and
+            customer-care hub.
+          </p>
+        </section>
+        <section className="panel settings-panel">
+          <h2>Search engines & sharing</h2>
+          <label>
+            Public website URL
+            <input
+              type="url"
+              name="siteUrl"
+              defaultValue={s.siteUrl}
+              placeholder="https://your-domain.com"
+            />
+          </label>
+          <label>
+            Homepage SEO title
+            <input
+              name="seoTitle"
+              maxLength={70}
+              defaultValue={s.seoTitle}
+              placeholder={s.name + " | Home décor & seasonal finds"}
+            />
+          </label>
+          <label>
+            Homepage SEO description
+            <textarea
+              name="seoDescription"
+              maxLength={180}
+              rows={3}
+              defaultValue={s.seoDescription}
+            />
+          </label>
+          <label className="checkbox">
+            <input
+              name="seoIndexingEnabled"
+              type="checkbox"
+              defaultChecked={s.seoIndexingEnabled}
+            />
+            Allow public pages in search engines
+          </label>
+          <p>
+            Enable only on your live HTTPS domain when real product photos,
+            contact information and policies are ready. Demo, sample products
+            and private pages always stay excluded.
+          </p>
+          <p>
+            Sitemap: /sitemap.xml · Crawler rules: /robots.txt. Product pages
+            include canonical URLs, share metadata and product structured data
+            automatically.
+          </p>
+        </section>
+        <section className="panel settings-panel">
+          <h2>Order email notifications</h2>
+          <p className="muted">
+            Customers automatically receive their order reference, items,
+            delivery details and a tracking link after COD placement or verified
+            online payment. Customer confirmations are independent of the admin
+            alert checkbox below and require server SMTP configuration. Delivery
+            counts include both types.
+          </p>
+          <p>
+            Receive an email for confirmed COD orders and verified online
+            payments.
+          </p>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              name="orderEmailsEnabled"
+              defaultChecked={s.orderEmailsEnabled}
+            />
+            Email new orders to the admin
+          </label>
+          <label>
+            Order recipient email
+            <input
+              type="email"
+              name="orderEmail"
+              maxLength={200}
+              defaultValue={s.orderEmail || ""}
+              placeholder="orders@yourstore.com"
+            />
+          </label>
+          <p className="notice">
+            {data.mail.configured
+              ? "SMTP is configured on the server."
+              : "SMTP is not configured yet. Add SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and SMTP_FROM to .env.local, then restart the server. Credentials are never shown here."}
+          </p>
+          <p>
+            {data.mail.sent} sent · {data.mail.pending} pending ·{" "}
+            {data.mail.failed} awaiting retry
+          </p>
+          <button
+            type="button"
+            className="btn secondary"
+            disabled={!data.mail.configured || !data.mail.pending}
+            onClick={async () => {
+              try {
+                await api("/admin/mail/retry", write("POST", {}));
+                await saved("Pending emails queued for retry.");
+              } catch (e: any) {
+                setError(e.message);
+              }
+            }}
+          >
+            Retry pending emails
+          </button>
+          <small>
+            Failed deliveries retry automatically. Checkout succeeds even if
+            email delivery is delayed.
+          </small>
+        </section>
         <div className="settings-save">
           <button className="btn" disabled={busy}>
             {busy ? "Saving…" : "Save store settings"} <Check size={16} />
@@ -1399,6 +2034,104 @@ function StoreSettings({
           {changing ? "Updating…" : "Change password"}
         </button>
       </form>
+    </div>
+  );
+}
+
+function CancellationReview({
+  order,
+  saved,
+}: {
+  order: Order;
+  saved: () => void;
+}) {
+  const [note, setNote] = useState(""),
+    [handled, setHandled] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  async function resolve(action: string) {
+    if (
+      action === "cancel" &&
+      !window.confirm(
+        `Cancel ${order.number}? Any captured online payment will receive a full refund of ${money(order.total)}.`,
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      await api(
+        "/admin/orders/" + order.id + "/cancellation",
+        write("POST", { action, note, gatewayHandled: handled }),
+      );
+      saved();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="notice form">
+      <h3>
+        {order.cancellation_requested_at
+          ? "Cancellation request"
+          : "Cancel this order"}
+      </h3>
+      <p>
+        {order.cancellation_reason ||
+          "Cancel before shipping. Paid online orders initiate a full refund through the payment provider."}
+      </p>
+      <button
+        type="button"
+        disabled={busy || note.length < 3}
+        onClick={() => resolve("cancel")}
+      >
+        {busy
+          ? "Processing…"
+          : order.refund_status === "PENDING"
+            ? "Check refund status"
+            : order.payment_method !== "COD"
+              ? "Cancel through gateway / refund"
+              : "Cancel order"}
+      </button>
+      <ErrorBox error={error} />
+      <label>
+        Cancellation reason / manual provider reference
+        <input
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          maxLength={500}
+        />
+      </label>
+      {order.payment_method !== "COD" && (
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={handled}
+            onChange={(e) => setHandled(e.target.checked)}
+          />
+          I have completed the refund or terminated the unpaid payment session
+          in the gateway dashboard. This action only records that result.
+        </label>
+      )}
+      <button
+        type="button"
+        disabled={
+          busy ||
+          note.length < 3 ||
+          (order.payment_method !== "COD" && !handled)
+        }
+        onClick={() => resolve("complete")}
+      >
+        Record cancellation completed
+      </button>
+      <button
+        type="button"
+        disabled={busy || note.length < 3}
+        onClick={() => resolve("reject")}
+      >
+        Decline request with note
+      </button>
     </div>
   );
 }

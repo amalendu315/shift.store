@@ -1,3 +1,8 @@
+import { ProductPresentation } from "./product-presentation";
+import { relatedProducts } from "./product-recommendations";
+import { StoreImage } from "./store-image";
+import { informationPages, informationPage } from "../shared/information-pages";
+import { InstallApp } from "./install-app";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   ArrowRight,
@@ -25,6 +30,9 @@ import {
   SlidersHorizontal,
   Truck,
   X,
+  UserRound,
+  LogOut,
+  ZoomIn,
 } from "lucide-react";
 import {
   api,
@@ -33,10 +41,11 @@ import {
   write,
   type Product,
   type StoreData,
+  type DeliveryPinResult,
 } from "./lib";
 import { Brand, Link, Modal, Empty, ErrorBox } from "./ui";
 import { demoProducts, categoryImages } from "./demo";
-import { Checkout, launchPayment, receipts, type ReceiptKey } from "./checkout";
+import { Checkout, launchPayment } from "./checkout";
 import "./marketplace.css";
 const categories = Object.keys(categoryImages);
 const campaigns = [
@@ -79,6 +88,7 @@ function stored<T>(key: string, fallback: T): T {
   }
 }
 export default function Storefront({ route }: { route: string }) {
+  const [noticeVersion, setNoticeVersion] = useState(0);
   const path = route.split("?")[0],
     demo = path === "/demo" || path.startsWith("/demo/"),
     prefix = demo ? "/demo" : "",
@@ -96,6 +106,9 @@ export default function Storefront({ route }: { route: string }) {
     [wishlistOpen, setWishlistOpen] = useState(false),
     [locationOpen, setLocationOpen] = useState(false),
     [pin, setPin] = useState(() => stored("shift-pin", "")),
+    [pinResult, setPinResult] = useState<DeliveryPinResult | null>(null),
+    [pinBusy, setPinBusy] = useState(false),
+    [pinError, setPinError] = useState(""),
     [notice, setNotice] = useState(""),
     [success, setSuccess] = useState<any>(null),
     [filters, setFilters] = useState(false);
@@ -105,6 +118,18 @@ export default function Storefront({ route }: { route: string }) {
   const [wishlist, setWishlist] = useState<string[]>(() =>
     stored(demo ? "shift-demo-wishlist" : "shift-wishlist", []),
   );
+  useEffect(() => {
+    if (!pin || demo || pinResult?.pin === pin) return;
+    let active = true;
+    api<DeliveryPinResult>(`/delivery/pincode/${encodeURIComponent(pin)}`)
+      .then((result) => {
+        if (active) setPinResult(result);
+      })
+      .catch(() => {
+        if (active) setPinResult(null);
+      });
+    return () => { active = false; };
+  }, [pin, demo, pinResult?.pin]);
   useEffect(() => {
     setCart(stored(demo ? "shift-demo-cart" : "shift-cart-v3", []));
     setWishlist(stored(demo ? "shift-demo-wishlist" : "shift-wishlist", []));
@@ -133,7 +158,7 @@ export default function Storefront({ route }: { route: string }) {
       const timer = setTimeout(() => setNotice(""), 3500);
       return () => clearTimeout(timer);
     }
-  }, [notice]);
+  }, [notice, noticeVersion]);
   const products = demo ? demoProducts : data?.products || [];
   const allCategories = [
     ...new Set([
@@ -148,6 +173,22 @@ export default function Storefront({ route }: { route: string }) {
     navigate(prefix + "/shop");
   };
   const add = (p: Product, buy = false) => {
+    if (p.is_sample) {
+      setNotice("Sample preview — this item is not for sale");
+      setNoticeVersion((v) => v + 1);
+      return;
+    }
+    const quantity = cart.find((i) => i.id === p.id)?.quantity || 0;
+    if (quantity >= Math.min(50, p.stock)) {
+      if (buy) setCheckout(true);
+      else {
+        setNotice(
+          "You already have the maximum available quantity in your cart",
+        );
+        setNoticeVersion((v) => v + 1);
+      }
+      return;
+    }
     setCart((current) => {
       const existing = current.find((i) => i.id === p.id);
       return existing
@@ -160,8 +201,8 @@ export default function Storefront({ route }: { route: string }) {
     });
     if (buy) setCheckout(true);
     else {
-      setCartOpen(true);
-      setNotice("Added to your cart");
+      setNotice(`${p.name} added to cart`);
+      setNoticeVersion((v) => v + 1);
     }
   };
   const toggleWish = (id: string) =>
@@ -257,14 +298,14 @@ export default function Storefront({ route }: { route: string }) {
       </div>
       <header className="m-header">
         <Link className="m-logo" to={prefix || "/"}>
-          shift<span>store</span>
+          {data.settings.name}
           <i>↗</i>
           <small>GOOD FINDS. GREAT LIVING.</small>
         </Link>
         <button className="m-location" onClick={() => setLocationOpen(true)}>
           <MapPin size={20} />
           <span>
-            <small>Delivering across India</small>
+            <small>Delivery PIN</small>
             <strong>
               {pin ? "PIN " + pin : "Set delivery PIN"}{" "}
               <ChevronDown size={11} />
@@ -293,18 +334,13 @@ export default function Storefront({ route }: { route: string }) {
           </button>
         </form>
         <div className="m-header-links">
-          <Link to={prefix + "/orders"} aria-label="My orders">
-            <Package size={22} />
-            <span>My orders</span>
+          <Link to={prefix + "/orders"}>
+            <Package size={21} />
+            <span>Track order</span>
           </Link>
-          <button aria-label="Wishlist" onClick={() => setWishlistOpen(true)}>
-            <Heart size={22} />
-            <span>Wishlist</span>
-            {wishlist.length > 0 && <b>{wishlist.length}</b>}
-          </button>
           <button
             className="m-cart-button"
-            aria-label={`Cart with ${count} items`}
+            aria-label={`Cart ${count} items`}
             onClick={() => setCartOpen(true)}
           >
             <ShoppingCart size={23} />
@@ -366,8 +402,13 @@ export default function Storefront({ route }: { route: string }) {
                     ))}
                   </div>
                 </div>
-                <img
+                <StoreImage
                   className="m-hero-image"
+                  loading="eager"
+                  fetchPriority="high"
+                  width={960}
+                  height={720}
+                  sizes="(max-width: 760px) 55vw, 650px"
                   src={"/images/" + campaign.image + ".jpg"}
                   alt="Home and lifestyle inspiration"
                 />
@@ -438,8 +479,12 @@ export default function Storefront({ route }: { route: string }) {
                   <strong>Your choice of payment</strong>
                   <small>
                     {data.paymentMethods.some((m) => m.id === "cashfree")
-                      ? "Cashfree online payments & COD"
-                      : "Cash on delivery available"}
+                      ? data.paymentMethods.some((m) => m.mode === "sandbox")
+                        ? "Online payments · test mode"
+                        : "Online payments available"
+                      : data.settings.codEnabled
+                        ? "Cash on delivery available"
+                        : "See checkout availability"}
                   </small>
                 </span>
               </span>
@@ -465,7 +510,7 @@ export default function Storefront({ route }: { route: string }) {
                 {allCategories.slice(0, 6).map((c, i) => (
                   <button key={c} onClick={() => shop(c)}>
                     <div className={"m-category-photo tone-" + i}>
-                      <img
+                      <StoreImage
                         src={
                           products.find((p) => p.category === c && p.image)
                             ?.image ||
@@ -524,7 +569,10 @@ export default function Storefront({ route }: { route: string }) {
             </section>
             <section className="m-discovery-banners">
               <button onClick={() => shop("Home & Living")}>
-                <img src="/images/living.jpg" alt="Cozy home inspiration" />
+                <StoreImage
+                  src="/images/living.jpg"
+                  alt="Cozy home inspiration"
+                />
                 <div>
                   <span>MAKE YOURSELF AT HOME</span>
                   <h3>
@@ -537,7 +585,7 @@ export default function Storefront({ route }: { route: string }) {
                 </div>
               </button>
               <button onClick={() => shop("Garden & Outdoors")}>
-                <img
+                <StoreImage
                   src="/images/plants.jpg"
                   alt="Succulent in a mint planter"
                 />
@@ -712,61 +760,57 @@ export default function Storefront({ route }: { route: string }) {
           </>
         ) : product ? (
           <ProductDetail
+            key={product.id}
             product={product}
             add={(buy) => add(product, buy)}
             wished={wishlist.includes(product.id)}
             toggle={() => toggleWish(product.id)}
             data={data}
+            allProducts={products}
             pin={pin}
+            pinResult={pinResult}
             setPin={() => setLocationOpen(true)}
             prefix={prefix}
           />
-        ) : page === "/orders" || page === "/payment-return" ? (
+        ) : page === "/account" ||
+          page === "/orders" ||
+          page.startsWith("/orders/") ||
+          page === "/payment-return" ? (
           <Orders
-            returnId={new URLSearchParams(route.split("?")[1] || "").get(
-              "order_id",
-            )}
+            returnId={
+              page.startsWith("/orders/")
+                ? page.slice(8)
+                : new URLSearchParams(route.split("?")[1] || "").get("order_id")
+            }
             demo={demo}
-            onPaid={() => setCart([])}
+            onPaid={() => {
+              if (page === "/payment-return") setCart([]);
+            }}
           />
         ) : page === "/contact" ? (
-          <Contact email={data.settings.email} demo={demo} />
+          <Contact
+            email={data.settings.email}
+            demo={demo}
+            settings={data.settings}
+          />
         ) : page === "/about" ? (
           <div className="m-info-page">
             <span className="m-small-tag">WELCOME TO SHIFTSTORE</span>
-            <h1>Good finds for real life.</h1>
-            <p>
-              We’re building a place to discover something useful, something
-              beautiful, and sometimes, something completely unexpected. Home
-              décor is where we begin. Each season brings room for something
-              new.
+            <h1>About {data.settings.name}</h1>
+            <p className="plain-description">
+              {data.settings.aboutText || data.settings.description}
             </p>
-            <img src="/images/interior.jpg" alt="A thoughtfully styled home" />
-            <h2>One place. Plenty of possibilities.</h2>
-            <p>
-              Explore a growing collection, compare clear prices, and choose the
-              things that work for you. Need help? Reach our store team through
-              the contact page.
-            </p>
+            <BusinessContact settings={data.settings} />
             <button className="m-primary" onClick={() => shop()}>
               Discover the collection <ArrowRight size={16} />
             </button>
           </div>
-        ) : page === "/policies" ? (
-          <div className="m-info-page">
-            <h1>Shopping with ShiftStore</h1>
-            <h2>Shipping & delivery</h2>
-            <p>{data.settings.shippingPolicy}</p>
-            <h2>Returns & replacements</h2>
-            <p>{data.settings.returnPolicy}</p>
-            <h2>Payments & privacy</h2>
-            <p>
-              Order details are stored to fulfill your order and support your
-              purchase. When you choose online payment, Cashfree handles your
-              payment details. Contact us about your information or order using
-              the help page.
-            </p>
-          </div>
+        ) : page === "/policies" || informationPage(page, data.settings) ? (
+          <InformationPage
+            page={page}
+            settings={data.settings}
+            prefix={prefix}
+          />
         ) : (
           <Empty
             title="Page not found"
@@ -793,7 +837,7 @@ export default function Storefront({ route }: { route: string }) {
         <div className="m-footer-top">
           <div className="m-footer-brand">
             <Link to={prefix || "/"} className="m-logo">
-              shift<span>store</span>
+              {data.settings.name}
               <i>↗</i>
             </Link>
             <p>
@@ -804,43 +848,66 @@ export default function Storefront({ route }: { route: string }) {
             <span>Made for everyday living.</span>
           </div>
           <div>
-            <h4>EXPLORE</h4>
+            <h2>EXPLORE</h2>
             <button onClick={() => shop()}>All products</button>
             <button onClick={() => shop("Home Décor")}>Home décor</button>
             <button onClick={() => shop("Gifts & Seasonal")}>
               Seasonal finds
             </button>
-            <Link to={prefix + "/about"}>About ShiftStore</Link>
+            <Link to={prefix + "/about"}>About {data.settings.name}</Link>
           </div>
           <div>
-            <h4>CUSTOMER CARE</h4>
-            <Link to={prefix + "/orders"}>My orders</Link>
+            <h2>CUSTOMER CARE</h2>
+            <InstallApp />
+            <Link to={prefix + "/orders"}>Track order</Link>
             <Link to={prefix + "/contact"}>Contact us</Link>
-            <Link to={prefix + "/policies"}>Shipping & returns</Link>
-            <button aria-label="Wishlist" onClick={() => setWishlistOpen(true)}>
+            {Object.entries(informationPages).map(([path, info]) => (
+              <Link key={path} to={prefix + path}>
+                {info.title}
+              </Link>
+            ))}
+            <button
+              aria-label="My wishlist"
+              onClick={() => setWishlistOpen(true)}
+            >
               My wishlist
             </button>
           </div>
           <div>
-            <h4>SHOP WITH CONFIDENCE</h4>
+            <h2>CONTACT & PAYMENT</h2>
+            <BusinessContact settings={data.settings} />
             <p>
-              <ShieldCheck size={15} /> Secure online checkout
+              {data.paymentMethods.length
+                ? data.paymentMethods
+                    .map((m) =>
+                      m.id === "COD"
+                        ? "Cash on delivery"
+                        : m.mode === "sandbox"
+                          ? "Online payments · test mode"
+                          : "Online payments",
+                    )
+                    .join(" · ")
+                : "Checkout currently unavailable"}
             </p>
-            <p>
-              <Truck size={15} /> Cash on delivery available
-            </p>
-            <div className="m-payment-logos">
-              <b>UPI</b>
-              <b>VISA</b>
-              <b>RuPay</b>
-              <b>Cashfree</b>
-            </div>
+            <Link to={prefix + "/policies"}>
+              Read shipping & return policies
+            </Link>
           </div>
         </div>
         <div className="m-footer-bottom">
           <span>
             © {new Date().getFullYear()} {data.settings.name}. All rights
             reserved.
+          </span>
+          <span className="m-footer-credit">
+            Designed &amp; Developed by{" "}
+            <a
+              href="https://www.aurakode.in"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              AuraKode Business Solutions
+            </a>
           </span>
           <span>India · English · INR ₹</span>
         </div>
@@ -878,7 +945,7 @@ export default function Storefront({ route }: { route: string }) {
                   <div className="bag-line" key={p.id}>
                     <div className="bag-image">
                       {p.image ? (
-                        <img src={p.image} alt={p.name} />
+                        <StoreImage src={p.image} alt={p.name} />
                       ) : (
                         <Package />
                       )}
@@ -981,6 +1048,7 @@ export default function Storefront({ route }: { route: string }) {
           lines={lines}
           total={subtotal + shipping}
           demo={demo}
+          pin={pinResult?.pin === pin ? pin : ""}
           onClose={() => setCheckout(false)}
           onSuccess={(o) => {
             setCheckout(false);
@@ -1031,19 +1099,32 @@ export default function Storefront({ route }: { route: string }) {
         >
           <form
             className="modal-body form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              const value = String(new FormData(e.currentTarget).get("pin"));
-              setPin(value);
-              localStorage.setItem("shift-pin", JSON.stringify(value));
-              setLocationOpen(false);
-              setNotice("Delivery PIN saved for this browser");
+              const value = String(new FormData(e.currentTarget).get("pin")).trim();
+              setPinBusy(true);
+              setPinError("");
+              try {
+                const result = await api<DeliveryPinResult>(
+                  `/delivery/pincode/${encodeURIComponent(value)}`,
+                );
+                setPin(value);
+                setPinResult(result);
+                localStorage.setItem("shift-pin", JSON.stringify(value));
+                setLocationOpen(false);
+                setNotice(`PIN verified for ${result.district}, ${result.state}`);
+              } catch (cause: any) {
+                setPinError(cause.message || "We could not verify this PIN right now.");
+              } finally {
+                setPinBusy(false);
+              }
             }}
           >
             <p className="muted">
-              Save your PIN for reference while shopping. Final delivery details
-              are collected at checkout.
+              Verify your Indian PIN to see an estimated delivery window. Final
+              delivery details are confirmed at checkout.
             </p>
+            <ErrorBox error={pinError} />
             <label>
               6-digit PIN code
               <input
@@ -1055,8 +1136,8 @@ export default function Storefront({ route }: { route: string }) {
                 required
               />
             </label>
-            <button className="m-primary">
-              Save PIN <Check size={16} />
+            <button className="m-primary" disabled={pinBusy}>
+              {pinBusy ? "Checking PIN…" : "Check delivery"} <Check size={16} />
             </button>
           </form>
         </Modal>
@@ -1072,9 +1153,12 @@ export default function Storefront({ route }: { route: string }) {
             </div>
             <h2>Thank you for shopping with us!</h2>
             <p>
-              Order <strong>{success.number}</strong> has been saved. Keep this
-              reference for your delivery.
+              Order{" "}
+              <strong className="guest-reference">{success.number}</strong> has
+              been saved. Keep this reference and your checkout email to track
+              delivery from any device.
             </p>
+            <SaveOrderReference number={success.number} />
             <div className="order-receipt">
               <span>Cash on delivery</span>
               <strong>{money(success.total)}</strong>
@@ -1083,7 +1167,7 @@ export default function Storefront({ route }: { route: string }) {
               className="m-primary full"
               onClick={() => {
                 setSuccess(null);
-                navigate("/orders");
+                navigate("/orders/" + success.id);
               }}
             >
               View my order <ArrowRight size={16} />
@@ -1126,7 +1210,7 @@ function ProductCard({
       <div className="m-product-image">
         <Link to={prefix + "/products/" + p.slug}>
           {p.image ? (
-            <img src={p.image} alt={p.name} loading="lazy" />
+            <StoreImage src={p.image} alt={p.name} loading="lazy" />
           ) : (
             <Package size={55} />
           )}
@@ -1155,7 +1239,9 @@ function ProductCard({
           {discount(p) > 0 && <del>{money(p.compare_price)}</del>}
         </div>
         <p className="m-stock">
-          {p.stock > 0 ? (
+          {p.is_sample ? (
+            "Sample · not for sale"
+          ) : p.stock > 0 ? (
             <>
               <span /> In stock
             </>
@@ -1163,7 +1249,11 @@ function ProductCard({
             "Currently unavailable"
           )}
         </p>
-        <button className="m-add" disabled={!p.stock} onClick={add}>
+        <button
+          className="m-add"
+          disabled={!p.stock || p.is_sample}
+          onClick={add}
+        >
           <ShoppingCart size={15} /> Add to cart
         </button>
       </div>
@@ -1171,12 +1261,14 @@ function ProductCard({
   );
 }
 function ProductDetail({
-  product: p,
+  product,
   add,
   wished,
   toggle,
   data,
+  allProducts,
   pin,
+  pinResult,
   setPin,
   prefix,
 }: {
@@ -1185,110 +1277,26 @@ function ProductDetail({
   wished: boolean;
   toggle: () => void;
   data: StoreData;
+  allProducts: Product[];
   pin: string;
+  pinResult: DeliveryPinResult | null;
   setPin: () => void;
   prefix: string;
 }) {
   return (
-    <>
-      <div className="m-breadcrumb">
-        <Link to={prefix || "/"}>Home</Link>
-        <ChevronRight size={12} />
-        <Link to={prefix + "/shop"}>Products</Link>
-        <ChevronRight size={12} />
-        {p.category}
-      </div>
-      <section className="m-pdp">
-        <div className="m-pdp-image">
-          {p.image ? <img src={p.image} alt={p.name} /> : <Package size={90} />}
-          <button
-            className="m-heart"
-            aria-label="Save product to wishlist"
-            onClick={toggle}
-          >
-            <Heart fill={wished ? "currentColor" : "none"} />
-          </button>
-        </div>
-        <div className="m-pdp-info">
-          <span className="m-small-tag">{p.category}</span>
-          <h1>{p.name}</h1>
-          <div className="m-pdp-price">
-            <strong>{money(p.price)}</strong>
-            {discount(p) > 0 && (
-              <>
-                <del>{money(p.compare_price)}</del>
-                <span>{discount(p)}% off</span>
-              </>
-            )}
-          </div>
-          <small>Inclusive of applicable taxes</small>
-          <p className="m-pdp-description">
-            {p.description ||
-              "Discover a new addition to your everyday. Contact us if you need more product information."}
-          </p>
-          <p className="m-stock">
-            <span />
-            {p.stock ? "In stock — ready to order" : "Currently out of stock"}
-          </p>
-          <div className="m-pdp-actions">
-            <button
-              className="m-outline"
-              disabled={!p.stock}
-              onClick={() => add(false)}
-            >
-              <ShoppingCart size={19} /> Add to cart
-            </button>
-            <button
-              className="m-primary"
-              disabled={!p.stock}
-              onClick={() => add(true)}
-            >
-              Buy now <ArrowRight size={18} />
-            </button>
-          </div>
-          <div className="m-delivery-box">
-            <MapPin size={20} />
-            <div>
-              <strong>Delivery details</strong>
-              <p>
-                {pin
-                  ? "Your saved PIN: " + pin
-                  : "Set a PIN for your delivery address"}
-              </p>
-            </div>
-            <button onClick={setPin}>{pin ? "Change" : "Set PIN"}</button>
-          </div>
-          <div className="m-pdp-trust">
-            <span>
-              <ShieldCheck size={21} />
-              Secure checkout
-            </span>
-            <span>
-              <Package size={21} />
-              Careful packing
-            </span>
-            <span>
-              <Headphones size={21} />
-              Customer support
-            </span>
-          </div>
-          <details open>
-            <summary>Product information</summary>
-            <p>{p.description}</p>
-            <p>
-              Category: {p.category || "General"}
-              <br />
-              Product reference: {p.id.slice(0, 8).toUpperCase()}
-            </p>
-          </details>
-          <details>
-            <summary>Delivery & returns</summary>
-            <p>{data.settings.shippingPolicy}</p>
-            <p>{data.settings.returnPolicy}</p>
-          </details>
-        </div>
-      </section>
-    </>
+    <ProductPresentation
+      product={product}
+      settings={data.settings}
+      mode="store"
+      prefix={prefix}
+      pin={pin}
+      pinResult={pinResult}
+      onPin={setPin}
+      onAdd={add}
+      wished={wished}
+      onWish={toggle}
+      related={relatedProducts(product, allProducts)}
+    />
   );
 }
 function Orders({
@@ -1303,23 +1311,25 @@ function Orders({
   const [list, setList] = useState<any[]>([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const keys = demo ? [] : receipts();
+  const [cancelOrder, setCancelOrder] = useState<any>(null),
+    [cancelling, setCancelling] = useState(false),
+    [cancelError, setCancelError] = useState("");
   async function load() {
     setBusy(true);
+    setList([]);
     setError("");
     try {
-      const selected = returnId ? keys.filter((k) => k.id === returnId) : keys;
-      if (returnId && !selected.length)
-        throw new Error(
-          "Open this page in the browser used to place your order.",
-        );
+      if (demo) {
+        setList([]);
+        return;
+      }
+      const selected = returnId
+        ? [{ id: returnId }]
+        : (await api("/guest/orders")).orders;
       const values = await Promise.all(
-        selected.map(async (k) => ({
-          ...(await api("/orders/" + k.id + "/status", {
-            headers: { "X-Order-Token": k.token },
-          })),
-          key: k,
-        })),
+        selected.map(
+          async (k: { id: string }) => await api("/orders/" + k.id + "/status"),
+        ),
       );
       setList(values);
       if (returnId && values.some((v) => v.order.paymentStatus === "PAID"))
@@ -1349,17 +1359,101 @@ function Orders({
   }, [list, returnId]);
   return (
     <section className="m-orders-page">
+      {returnId && (
+        <Link className="account-back" to={demo ? "/demo/orders" : "/orders"}>
+          <ChevronLeft size={16} /> Back to order tracking
+        </Link>
+      )}
       <div className="m-section-heading">
         <div>
           <span className="m-small-tag">YOUR SHOPPING, ALL IN ONE PLACE</span>
-          <h1>{returnId ? "Payment & order status" : "My orders"}</h1>
-          <p>Orders placed from this browser appear here.</p>
+          <h1>{returnId ? "Order details" : "Track your order"}</h1>
+          <p>
+            No account needed. Track with your order reference and checkout
+            email.
+          </p>
         </div>
         <button onClick={load} disabled={busy}>
           {busy ? "Checking…" : "Refresh status"}
         </button>
       </div>
       <ErrorBox error={error} />
+      {!demo && (!returnId || !list.length) && (
+        <form
+          className="guest-tracking form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError("");
+            try {
+              const result = await api(
+                "/orders/track",
+                write(
+                  "POST",
+                  Object.fromEntries(new FormData(e.currentTarget)),
+                ),
+              );
+              navigate("/orders/" + result.id);
+              if (returnId === result.id) await load();
+            } catch (error: any) {
+              setError(error.message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <h2>Find an order</h2>
+          <p>Use the full reference shown after checkout. Keep it private.</p>
+          <div className="form-grid">
+            <label>
+              Order reference
+              <input
+                name="reference"
+                placeholder="SS-…"
+                required
+                autoComplete="off"
+                maxLength={100}
+              />
+            </label>
+            <label>
+              Checkout email
+              <input
+                name="email"
+                type="email"
+                required
+                autoComplete="email"
+                maxLength={200}
+              />
+            </label>
+          </div>
+          <button className="m-primary" disabled={busy}>
+            {busy ? "Checking…" : "Track order"}
+            <ArrowRight size={16} />
+          </button>
+          <p>
+            Lost the reference? <Link to="/contact">Contact the store</Link> for
+            help verifying your order.
+          </p>
+        </form>
+      )}
+      {!returnId && list.length > 0 && (
+        <div>
+          <p>Recent orders available on this browser</p>
+          <button
+            className="text-button"
+            onClick={async () => {
+              try {
+                await api("/guest/forget", write("POST", {}));
+                setList([]);
+              } catch (e: any) {
+                setError(e.message);
+              }
+            }}
+          >
+            Forget orders on this browser
+          </button>
+        </div>
+      )}
       {!list.length && !error ? (
         <Empty
           title={
@@ -1378,68 +1472,296 @@ function Orders({
         />
       ) : (
         list.map(({ order: o, payment }) => (
-          <article key={o.id} className="m-order-card">
-            <div>
-              <strong>{o.number}</strong>
-              <span
-                className={
-                  "badge " + (o.paymentStatus === "PAID" ? "green" : "amber")
-                }
-              >
-                {o.paymentStatus === "PAID"
-                  ? "Payment verified"
-                  : o.paymentMethod === "COD"
-                    ? "Cash on delivery"
-                    : o.status === "CANCELLED"
-                      ? "Payment expired"
-                      : "Awaiting payment"}
-              </span>
-            </div>
-            <p>
-              {o.paymentStatus === "PAID"
-                ? "Your payment is confirmed. We’ll take care of your order."
-                : o.paymentMethod === "COD"
-                  ? "Your order is confirmed. Pay when it arrives."
-                  : o.status === "CANCELLED"
-                    ? "This payment session has expired. You can place a new order."
-                    : "Payment has not been confirmed yet. Complete payment or refresh its status."}
-            </p>
-            {o.items.map((i: any) => (
-              <div className="order-item" key={i.productId}>
-                <span>
-                  {i.name} × {i.quantity}
-                </span>
-                <strong>{money(i.price * i.quantity)}</strong>
+          <article
+            key={o.id}
+            className={
+              "m-order-card account-order " +
+              (returnId ? "account-order-detail" : "")
+            }
+          >
+            <header className="account-order-head">
+              <div>
+                <span className="m-small-tag">ORDER NUMBER</span>
+                <h2 className="guest-reference">{o.number}</h2>
+                <SaveOrderReference number={o.number} />
+                <p>
+                  Placed{" "}
+                  {new Date(o.createdAt).toLocaleDateString("en-IN", {
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
+                  })}
+                </p>
               </div>
-            ))}
-            <div className="m-order-summary">
-              <span>
-                Order status: <strong>{o.status}</strong>
-              </span>
-              <strong>{money(o.total)}</strong>
-            </div>
-            {o.tracking && <p>Tracking: {o.tracking}</p>}
-            {payment && (
-              <button
-                className="m-primary"
-                onClick={async () => {
-                  try {
-                    await launchPayment(payment);
-                  } catch (e: any) {
-                    setError(e.message);
-                  }
-                }}
+              <span
+                className={"badge " + (o.status === "CANCELLED" ? "" : "green")}
               >
-                Continue payment <ArrowRight size={16} />
-              </button>
+                {o.cancellationRequestedAt
+                  ? "Cancellation requested"
+                  : o.status === "NEW"
+                    ? "Order received"
+                    : o.status.toLowerCase()}
+              </span>
+            </header>
+            {returnId && o.status !== "CANCELLED" && (
+              <ol
+                className="account-order-progress"
+                aria-label="Order progress"
+              >
+                {["NEW", "CONFIRMED", "SHIPPED", "DELIVERED"].map(
+                  (step, index) => (
+                    <li
+                      key={step}
+                      className={
+                        index <=
+                        ["NEW", "CONFIRMED", "SHIPPED", "DELIVERED"].indexOf(
+                          o.status,
+                        )
+                          ? "complete"
+                          : ""
+                      }
+                    >
+                      <span>{index + 1}</span>
+                      {["Received", "Confirmed", "Shipped", "Delivered"][index]}
+                    </li>
+                  ),
+                )}
+              </ol>
+            )}
+            <div className="account-order-layout">
+              <div className="account-order-main">
+                {returnId && <h3>Your items</h3>}
+                {o.items.map((i: any, index: number) => (
+                  <div className="account-order-item" key={index}>
+                    <div className="account-item-icon">
+                      <Package size={25} />
+                    </div>
+                    <div>
+                      <strong>{i.name}</strong>
+                      <small>
+                        Quantity {i.quantity} · {money(i.price)} each
+                      </small>
+                    </div>
+                    <strong>{money(i.price * i.quantity)}</strong>
+                  </div>
+                ))}
+                {returnId && (
+                  <div className="account-delivery-grid">
+                    <section>
+                      <MapPin size={20} />
+                      <h3>Delivery address</h3>
+                      <strong>{o.delivery?.name}</strong>
+                      <p>
+                        {o.delivery?.address}
+                        <br />
+                        {o.delivery?.city}, {o.delivery?.state}{" "}
+                        {o.delivery?.pincode}
+                      </p>
+                      <p>{o.delivery?.phone}</p>
+                    </section>
+                    <section>
+                      <Truck size={20} />
+                      <h3>Delivery updates</h3>
+                      <p>
+                        {o.status === "CANCELLED"
+                          ? "This order has been cancelled."
+                          : o.tracking
+                            ? "Your shipment reference is below."
+                            : "Shipping updates will appear here when the store dispatches your order."}
+                      </p>
+                      {o.tracking && (
+                        <strong className="account-reference">
+                          {o.tracking}
+                        </strong>
+                      )}
+                      <Link to="/contact" className="text-button">
+                        Need help? Contact us <ArrowRight size={14} />
+                      </Link>
+                    </section>
+                  </div>
+                )}
+              </div>
+              <aside className="account-order-aside">
+                <span className="m-small-tag">ORDER TOTAL</span>
+                <h2>{money(o.total)}</h2>
+                <p>
+                  {o.items.reduce((n: number, i: any) => n + i.quantity, 0)}{" "}
+                  items · Delivery included in total
+                </p>
+                <div className="account-payment">
+                  <CreditCard size={19} />
+                  <div>
+                    <strong>
+                      {o.paymentMethod === "COD"
+                        ? "Cash on delivery"
+                        : "Online payment"}
+                    </strong>
+                    <small>
+                      {o.paymentStatus === "PAID"
+                        ? "Payment confirmed"
+                        : o.paymentStatus === "REFUNDED"
+                          ? "Refund confirmed"
+                          : o.paymentStatus === "REFUND_PENDING"
+                            ? "Refund processing"
+                            : o.status === "CANCELLED"
+                              ? "Order closed"
+                              : o.paymentMethod === "COD"
+                                ? "Pay on delivery"
+                                : "Payment not confirmed"}
+                    </small>
+                  </div>
+                </div>
+                {!returnId ? (
+                  <Link
+                    className="m-primary"
+                    to={(demo ? "/demo" : "") + "/orders/" + o.id}
+                  >
+                    View order <ArrowRight size={16} />
+                  </Link>
+                ) : (
+                  <>
+                    <Link className="m-outline" to="/shop">
+                      Continue shopping <ArrowRight size={16} />
+                    </Link>
+                    {!o.cancellationRequestedAt &&
+                      ["NEW", "CONFIRMED"].includes(o.status) && (
+                        <button
+                          className="text-button account-cancel"
+                          onClick={() => {
+                            setCancelError("");
+                            setCancelOrder(o);
+                          }}
+                        >
+                          {o.paymentMethod === "COD" &&
+                          o.paymentStatus !== "PAID"
+                            ? "Cancel order"
+                            : "Request cancellation"}
+                        </button>
+                      )}
+                  </>
+                )}
+                {payment && !o.cancellationRequestedAt && (
+                  <button
+                    className="m-primary"
+                    onClick={async () => {
+                      try {
+                        await launchPayment(payment);
+                      } catch (e: any) {
+                        setError(e.message);
+                      }
+                    }}
+                  >
+                    Continue payment <ArrowRight size={16} />
+                  </button>
+                )}
+              </aside>
+            </div>
+            {returnId &&
+              (o.cancellationRequestedAt ||
+                o.cancellationResolution ||
+                o.refundReference) && (
+                <div className="account-order-notice" role="status">
+                  <Clock size={20} />
+                  <div>
+                    {o.cancellationRequestedAt && (
+                      <p>
+                        Your cancellation request is under review. Check here
+                        for confirmation before assuming the order is cancelled.
+                      </p>
+                    )}
+                    {o.cancellationResolution && (
+                      <p>{o.cancellationResolution}</p>
+                    )}
+                    {o.refundReference && (
+                      <p>
+                        {o.refundStatus === "FAILED"
+                          ? "Refund needs attention. Please contact support."
+                          : o.refundStatus === "PENDING"
+                            ? "Your refund is processing with the payment provider."
+                            : o.refundStatus === "SUCCESS"
+                              ? "The payment provider has confirmed your refund."
+                              : "Refund reference recorded."}
+                        <br />
+                        <small className="account-reference">
+                          Reference: {o.refundReference}
+                        </small>
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            {returnId && ["SHIPPED", "DELIVERED"].includes(o.status) && (
+              <p className="account-order-foot">
+                This order can no longer be cancelled online.{" "}
+                <Link to="/contact">Contact support</Link> for return
+                assistance.
+              </p>
             )}
           </article>
         ))
       )}
+      {cancelOrder && (
+        <Modal
+          title="Cancel this order?"
+          onClose={() => !cancelling && setCancelOrder(null)}
+        >
+          <form
+            className="modal-body form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const reason = new FormData(e.currentTarget).get("reason");
+              setCancelling(true);
+              setCancelError("");
+              try {
+                await api(
+                  "/orders/" + cancelOrder.id + "/cancel",
+                  write("POST", { reason }),
+                );
+                setCancelOrder(null);
+                await load();
+              } catch (e: any) {
+                setCancelError(e.message);
+              } finally {
+                setCancelling(false);
+              }
+            }}
+          >
+            <p>
+              {cancelOrder.paymentMethod === "COD" &&
+              cancelOrder.paymentStatus !== "PAID"
+                ? "Your unshipped COD order will be cancelled and its items released."
+                : "We’ll send a cancellation request to the store. Your order stays active until the team checks its payment and confirms cancellation. This does not issue an automatic refund."}
+            </p>
+            <ErrorBox error={cancelError} />
+            <label>
+              Reason
+              <textarea name="reason" required minLength={3} maxLength={500} />
+            </label>
+            <button className="m-primary" disabled={cancelling}>
+              {cancelling ? "Submitting…" : "Confirm cancellation"}
+            </button>
+            <button
+              type="button"
+              disabled={cancelling}
+              onClick={() => setCancelOrder(null)}
+            >
+              Keep order
+            </button>
+          </form>
+        </Modal>
+      )}
     </section>
   );
 }
-function Contact({ email, demo }: { email: string; demo: boolean }) {
+function Contact({
+  email,
+  demo,
+  settings,
+}: {
+  email: string;
+  demo: boolean;
+  settings: StoreData["settings"];
+}) {
   const [sent, setSent] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -1468,7 +1790,8 @@ function Contact({ email, demo }: { email: string; demo: boolean }) {
           Questions about a product, payment or delivery? Send our store team a
           message.
         </p>
-        {email && (
+        <BusinessContact settings={settings} />
+        {false && email && (
           <a href={"mailto:" + email}>
             <Mail size={18} />
             {email}
@@ -1505,5 +1828,148 @@ function Contact({ email, demo }: { email: string; demo: boolean }) {
         </form>
       )}
     </section>
+  );
+}
+
+function BusinessContact({ settings: s }: { settings: StoreData["settings"] }) {
+  return (
+    <address className="business-contact">
+      {s.email && <a href={"mailto:" + s.email}>{s.email}</a>}
+      {s.phone && (
+        <a href={"tel:" + s.phone.replace(/[^+0-9]/g, "")}>{s.phone}</a>
+      )}
+      {s.businessAddress && <p>{s.businessAddress}</p>}
+      {!s.email && !s.phone && !s.businessAddress && (
+        <Link to="/contact">Contact our store team</Link>
+      )}
+    </address>
+  );
+}
+
+function InformationPage({
+  page,
+  settings,
+  prefix,
+}: {
+  page: string;
+  settings: StoreData["settings"];
+  prefix: string;
+}) {
+  const info = informationPage(page, settings);
+  return (
+    <section className="information-page">
+      <nav className="account-back" aria-label="Breadcrumb">
+        <Link to={prefix || "/"}>Home</Link>
+        <ChevronRight size={14} />
+        <Link to={prefix + "/policies"}>Customer care</Link>
+        {info && (
+          <>
+            <ChevronRight size={14} />
+            <span>{info.title}</span>
+          </>
+        )}
+      </nav>
+      <header className="information-heading">
+        <span className="m-small-tag">{settings.name} · CUSTOMER CARE</span>
+        <h1>{info?.title || "Helpful information. Clear answers."}</h1>
+        <p>
+          {info?.description ||
+            "Find our store policies and answers to common shopping questions, all in one place."}
+        </p>
+      </header>
+      <div className="information-layout">
+        <aside>
+          <nav aria-label="Customer care pages">
+            {Object.entries(informationPages).map(([path, item]) => (
+              <Link
+                key={path}
+                to={prefix + path}
+                aria-current={page === path ? "page" : undefined}
+              >
+                {item.title}
+                <ArrowRight size={14} />
+              </Link>
+            ))}
+            <Link to={prefix + "/about"}>
+              About {settings.name}
+              <ArrowRight size={14} />
+            </Link>
+            <Link to={prefix + "/contact"}>
+              Contact us
+              <ArrowRight size={14} />
+            </Link>
+          </nav>
+          <div className="information-help">
+            <Headphones size={24} />
+            <h3>Need a hand?</h3>
+            <p>
+              Include your order number when contacting us about a purchase.
+            </p>
+            <Link to={prefix + "/contact"} className="text-button">
+              Contact our team
+            </Link>
+          </div>
+        </aside>
+        <article className="information-body">
+          {info ? (
+            info.sections.map((section, index) => (
+              <section key={index}>
+                {section.title && <h2>{section.title}</h2>}
+                {section.paragraphs.map((paragraph, i) => (
+                  <p className="plain-description" key={i}>
+                    {paragraph}
+                  </p>
+                ))}
+              </section>
+            ))
+          ) : (
+            <div className="information-cards">
+              {Object.entries(informationPages).map(([path, item]) => (
+                <Link to={prefix + path} key={path}>
+                  <h2>{item.title}</h2>
+                  <p>{item.description}</p>
+                  <ArrowRight size={18} />
+                </Link>
+              ))}
+            </div>
+          )}
+          {info && (
+            <div className="information-contact">
+              <h2>Contact {settings.name}</h2>
+              <BusinessContact settings={settings} />
+              {settings.grievanceContact && (
+                <>
+                  <h3>Grievance contact</h3>
+                  <p className="plain-description">
+                    {settings.grievanceContact}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+        </article>
+      </div>
+    </section>
+  );
+}
+
+function SaveOrderReference({ number }: { number: string }) {
+  return (
+    <a
+      className="text-button"
+      download="Shift.Store-order-reference.txt"
+      href={
+        "data:text/plain;charset=utf-8," +
+        encodeURIComponent(
+          "Shift.Store order reference: " +
+            number +
+            "\n\nTrack your order at " +
+            location.origin +
+            "/orders using this reference and the email you entered at checkout. Keep this reference private. Payment status is shown on the order page.",
+        )
+      }
+    >
+      Save order reference
+    </a>
   );
 }

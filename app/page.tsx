@@ -826,6 +826,9 @@ export default function HomePage() {
               © 2026 ShiftStore India. All rights reserved. Crafted with care.
             </p>
             <p>
+              Designed & Developed by <a href="https://www.aurakode.in" className="underline hover:text-[#a87c4f] transition-colors">AuraKode Business Solutions</a>
+            </p>
+            <p>
               100% Encrypted Checkout · Cash on Delivery · Express Air Shipping
             </p>
           </div>

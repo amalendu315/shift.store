@@ -8,25 +8,6 @@ import {
 } from "lucide-react";
 import { api, money, write, type StoreData, type Product } from "./lib";
 import { Modal, ErrorBox, Link } from "./ui";
-export interface ReceiptKey {
-  id: string;
-  token: string;
-  number: string;
-}
-export function receipts(): ReceiptKey[] {
-  try {
-    return JSON.parse(localStorage.getItem("shift-receipts") || "[]");
-  } catch {
-    return [];
-  }
-}
-export function saveReceipt(value: ReceiptKey) {
-  const list = receipts().filter((r) => r.id !== value.id);
-  localStorage.setItem(
-    "shift-receipts",
-    JSON.stringify([value, ...list].slice(0, 30)),
-  );
-}
 let sdkPromise: Promise<void> | null = null;
 export async function launchPayment(payment: any) {
   if (payment.provider !== "cashfree")
@@ -42,7 +23,7 @@ export async function launchPayment(payment: any) {
           sdkPromise = null;
           reject(
             new Error(
-              "Could not load secure checkout. Check your connection and retry from My orders.",
+              "Could not load secure checkout. Check your connection and retry from Track order.",
             ),
           );
         };
@@ -60,7 +41,7 @@ export async function launchPayment(payment: any) {
   if (result?.error)
     throw new Error(
       result.error.message ||
-        "Payment could not be opened. Retry from My orders.",
+        "Payment could not be opened. Retry from Track order.",
     );
 }
 export function Checkout({
@@ -70,6 +51,7 @@ export function Checkout({
   onClose,
   onSuccess,
   demo,
+  pin = "",
 }: {
   data: StoreData;
   lines: { product: Product; quantity: number }[];
@@ -77,6 +59,7 @@ export function Checkout({
   onClose: () => void;
   onSuccess: (o: any) => void;
   demo: boolean;
+  pin?: string;
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -86,6 +69,7 @@ export function Checkout({
         data.paymentMethods[0]?.id ||
         "",
     );
+  const [placed, setPlaced] = useState<any>(null);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (demo) return;
@@ -103,15 +87,11 @@ export function Checkout({
         }),
         headers: { "Idempotency-Key": key },
       });
-      saveReceipt({
-        id: result.order.id,
-        number: result.order.number,
-        token: result.orderToken || key,
-      });
       if (result.order.status === "CANCELLED") {
         setKey(crypto.randomUUID());
         throw new Error("This order was cancelled. Please try again.");
       }
+      setPlaced(result.order);
       if (result.payment) await launchPayment(result.payment);
       else if (result.redirectUrl) location.assign(result.redirectUrl);
       else onSuccess(result.order);
@@ -142,6 +122,22 @@ export function Checkout({
           </div>
         )}
         <ErrorBox error={error} />
+        {placed && (
+          <div className="notice">
+            <strong className="guest-reference">{placed.number}</strong>
+            <p>
+              Save this reference and use your checkout email to track this
+              order. Payment is confirmed only after verification.
+            </p>
+            <Link to={"/orders/" + placed.id} onClick={onClose}>
+              View order / retry payment
+            </Link>
+          </div>
+        )}
+        <p className="muted">
+          No account or password needed. Keep your order reference and use your
+          checkout email to track delivery.
+        </p>
         <h3 className="m-form-title">
           <Truck size={18} /> Delivery details
         </h3>
@@ -170,8 +166,14 @@ export function Checkout({
           </label>
         </div>
         <label>
-          Email address (optional)
-          <input name="email" type="email" autoComplete="email" />
+          Email for order tracking
+          <input
+            name="email"
+            type="email"
+            autoComplete="email"
+
+            required
+          />
         </label>
         <label>
           Delivery address
@@ -204,6 +206,7 @@ export function Checkout({
             pattern="[1-9][0-9]{5}"
             maxLength={6}
             inputMode="numeric"
+            defaultValue={pin}
           />
         </label>
         <h3 className="m-form-title">
